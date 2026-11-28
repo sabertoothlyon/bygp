@@ -625,6 +625,10 @@ const cleanName=x=>String(x==null?'':x).replace(/[^\w .'\-]/g,'').trim().slice(0
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
 function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
 const CID=(()=>{let c=lsGet('bgp.cid');if(!c||!/^[a-z0-9]{6,12}$/.test(c)){c=Math.random().toString(36).slice(2,10).padEnd(8,'x');lsSet('bgp.cid',c);}return c;})();
+const PEEROPT={debug:0,config:{iceServers:[
+  {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},
+  {urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478'],username:'peerjs',credential:'peerjsp'},
+  {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}]}};
 const joinBase=()=>location.href.split('#')[0].split('?')[0];
 
 /* Host side */
@@ -679,7 +683,7 @@ function acceptPhone(conn){
 }
 function openHost(tries){
   $('#phoneCode').textContent='....';
-  let peer;try{peer=new Peer(PREFIX+HOSTCODE.toLowerCase(),{debug:0});}catch(e){phoneUnavailable();return;}
+  let peer;try{peer=new Peer(PREFIX+HOSTCODE.toLowerCase(),PEEROPT);}catch(e){phoneUnavailable();return;}
   HOST=peer;
   peer.on('open',()=>{lsSet('bgp.code',HOSTCODE);showHostReady();});
   peer.on('connection',acceptPhone);
@@ -727,12 +731,12 @@ function phoneFail(msg){
 function phoneConnect(){
   teardownPhone();
   if(typeof Peer==='undefined'){phoneFail('The connection library did not load. Check your internet connection, then reload.');return;}
-  let peer,opened=false;
-  try{peer=new Peer({debug:0});}catch(e){phoneFail('Could not start a connection.');return;}
+  let peer,opened=false,svcUp=false;
+  try{peer=new Peer(PEEROPT);}catch(e){phoneFail('Could not start a connection.');return;}
   PH=peer;
-  phTimer=setTimeout(()=>{if(!opened&&PH===peer)phoneFail('Could not find that room. Is the big screen page open?');},12000);
+  phTimer=setTimeout(()=>{if(opened||PH!==peer)return;phoneFail(svcUp?'Reached the service but could not link to the big screen. Check the code matches the one on screen right now, and that its page is open.':'Could not reach the connection service. Check this phone has internet, then try again.');},20000);
   peer.on('open',()=>{
-    const conn=peer.connect(PREFIX+phCode.toLowerCase(),{serialization:'json'});PHCONN=conn;
+    svcUp=true;const conn=peer.connect(PREFIX+phCode.toLowerCase(),{serialization:'json'});PHCONN=conn;
     conn.on('open',()=>{
       opened=true;clearTimeout(phTimer);conn.send({t:'hi',cid:CID,name:phMe});
       if(!phWanted){phWanted=true;$('#join').hidden=true;$('#cname').textContent=phMe;showCtrl(true);grabWake();}
