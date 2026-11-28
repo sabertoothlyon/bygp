@@ -725,7 +725,7 @@ function teardownPhone(){
 }
 function phoneFail(msg){
   teardownPhone();
-  if(phWanted){setCtrlStatus('P?','#2f4296',msg+' Retrying...');phRetry=setTimeout(()=>{if(phWanted)phoneConnect();},2000);return;}
+  if(phWanted){setCtrlStatus('P?','#2f4296',msg+' Retrying...');phRetry=setTimeout(()=>{if(phWanted)phoneConnect();},1000);return;}
   $('#joinGo').disabled=false;$('#joinMsg').textContent=msg;
 }
 function phoneConnect(){
@@ -744,8 +744,9 @@ function phoneConnect(){
       clearInterval(phBeat);phBeat=setInterval(sendState,100);
     });
     conn.on('data',m=>{if(m&&m.t==='asg'){if(m.n)setCtrlStatus('P'+m.n,/^#[0-9a-f]{3,8}$/i.test(m.c)?m.c:'#2f4296','You are P'+m.n);else setCtrlStatus('P?','#2f4296','Connected. Ask the host to give you a bay.');}});
-    const lost=()=>{if(PHCONN===conn&&PH===peer)phoneFail('Connection lost.');};
-    conn.on('close',lost);conn.on('error',lost);
+    let ice='?';conn.on('iceStateChanged',st=>{ice=st;});
+    const lost=why=>{if(PHCONN===conn&&PH===peer)phoneFail('Connection lost ('+why+', link '+ice+').');};
+    conn.on('close',()=>lost('closed'));conn.on('error',e=>lost('error '+((e&&(e.type||e.message))||'')));
   });
   peer.on('error',err=>{
     if(PH!==peer)return;const t=err&&err.type;
