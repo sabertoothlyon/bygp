@@ -136,6 +136,21 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
 .pc-link{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .pc-link small{max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv{cursor:pointer}
+#tc{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:stretch;pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none;
+  padding:8px max(10px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(10px,env(safe-area-inset-left,0px));height:clamp(92px,27vh,132px)}
+#tc[hidden]{display:none}
+#tc>*{pointer-events:auto;touch-action:none}
+.ts{flex:2.2;position:relative;border-radius:18px;border:3px solid rgba(47,66,150,.9);background:rgba(20,29,74,.5);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.ts.down{border-color:var(--gold)}
+.ts .track{position:absolute;left:10%;right:10%;top:50%;height:8px;margin-top:-4px;background:rgba(5,8,22,.6);border-radius:5px}
+.ts span{position:absolute;bottom:4px;color:var(--muted);font-size:11px;letter-spacing:.12em;pointer-events:none}
+#tKnob{width:clamp(48px,14vh,70px);height:clamp(48px,14vh,70px);border-radius:50%;background:var(--gold);border:4px solid #fff3b0;box-shadow:0 3px 0 #b88a00;position:relative;opacity:.9}
+.tb{flex:1;font:400 clamp(16px,4.4vw,26px) var(--display);border-radius:18px;border:3px solid rgba(47,66,150,.9);background:rgba(28,42,102,.55);color:var(--fg);cursor:pointer;padding:0}
+.tb.down{transform:scale(.96);filter:brightness(1.5)}
+.tb.drift{border-color:#b86bff}.tb.brake{border-color:var(--p1)}.tb.gas{background:rgba(31,143,78,.7);border-color:#52e08a;flex:1.3}
+#tPause{position:absolute;right:max(8px,env(safe-area-inset-right,0px));top:max(64px,calc(env(safe-area-inset-top,0px) + 56px));width:42px;height:42px;border-radius:12px;border:2px solid var(--line);background:rgba(8,12,34,.65);color:var(--fg);font:400 18px var(--display);cursor:pointer;pointer-events:auto}
+#tPause[hidden]{display:none}
+@media (orientation:portrait){#tc{flex-wrap:wrap;height:clamp(170px,26vh,210px)}.ts{flex:1 1 100%;height:calc(50% - 4px)}.tb{height:calc(50% - 4px);flex:1 1 20%}}
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
 </style>
 </head>
@@ -145,7 +160,7 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
     <div class="banner">
       <h1>Backyard <span>Grand Prix</span></h1>
       <p class="sub">Build a vehicle out of cardboard, LEGO or marker pen, photograph it, and race it on a split screen with up to four controllers.</p>
-      <div class="hud-row"><span class="pill">Controllers found: <b id="padCount">0</b></span><span class="pill">Press A on a controller to claim an open bay</span><button class="btn" id="fsBtn" type="button">Fullscreen for projector</button><span class="pill">Secrets found: <b id="secCount">0</b>/24</span><button class="btn gold" id="phoneBtn" type="button">Use this phone as a controller</button></div>
+      <div class="hud-row"><span class="pill">Controllers found: <b id="padCount">0</b></span><span class="pill">Press A on a controller to claim an open bay</span><button class="btn" id="fsBtn" type="button">Fullscreen for projector</button><span class="pill">Secrets found: <b id="secCount">0</b>/24</span><button class="btn gold" id="phoneBtn" type="button">Use this phone as a controller</button><button class="btn gold" id="soloBtn" type="button">Play solo on this phone</button></div>
     </div>
     <div class="steps">
       <div class="step"><h3>1. Build or draw</h3><p>Any vehicle works. Make it on plain paper or a plain table so the background is easy to remove.</p></div>
@@ -167,6 +182,14 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
   </div>
   <section id="race" hidden>
     <canvas id="cv"></canvas>
+    <button id="tPause" type="button" aria-label="Pause" hidden>II</button>
+    <div id="tc" hidden aria-label="On-screen controls">
+      <div id="tSteer" class="ts"><div class="track"></div><div id="tKnob"></div><span>DRAG TO STEER</span></div>
+      <button class="tb item" data-bit="8" type="button">ITEM</button>
+      <button class="tb drift" data-bit="4" type="button">DRIFT</button>
+      <button class="tb brake" data-bit="2" type="button">BRAKE</button>
+      <button class="tb gas" data-bit="1" type="button">GAS</button>
+    </div>
     <div class="ov" id="pause" hidden><div class="card"><h2>Paused</h2><p>Press Start or Esc to resume.</p><div class="row-btns"><button class="btn gold" id="resumeBtn" type="button">Resume</button><button class="btn" id="restartBtn" type="button">Restart</button><button class="btn" id="quitBtn" type="button">Back to garage</button></div></div></div>
     <div class="ov" id="results" hidden><div class="card"><h2 id="resTitle">Race results</h2><div id="resList"></div><div id="cupTable"></div><div class="row-btns"><button class="btn gold" id="againBtn" type="button">Race again</button><button class="btn gold" id="nextBtn" type="button">Next track</button><button class="btn" id="garageBtn" type="button">Back to garage</button></div></div></div>
   </section>
@@ -208,7 +231,7 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
       <p style="margin-top:0;color:var(--muted)">Enter the 4 letter code shown on the big screen, or scan its QR code.</p>
       <label class="f">Join code<input id="joinCode" maxlength="4" autocomplete="off" autocapitalize="characters" class="big-in" placeholder="ABCD"></label>
       <label class="f" style="margin-top:10px">Your name<input id="joinName" maxlength="14" autocomplete="off" class="big-in small" placeholder="Guest"></label>
-      <div class="row-btns"><button class="btn gold" id="joinGo" type="button">Join race</button><button class="btn" id="joinCancel" type="button">I am hosting</button><span class="msg" id="joinMsg"></span></div>
+      <div class="row-btns"><button class="btn gold" id="joinGo" type="button">Join race</button><button class="btn" id="joinCancel" type="button">I am hosting</button><button class="btn gold" id="joinSolo" type="button" style="flex-basis:100%">Play solo on this phone</button><span class="msg" id="joinMsg"></span></div>
     </div>
   </div>
   <section id="ctrl" hidden>
@@ -459,7 +482,9 @@ const anyKey=a=>a.some(c=>keys.has(c));
 function pads(){try{return Array.from(navigator.getGamepads?navigator.getGamepads():[]);}catch(e){return[];}}
 function getPad(i){return pads()[i]||null;}
 const btn=(g,i)=>!!(g.buttons[i]&&(g.buttons[i].pressed||g.buttons[i].value>.4));
+const tch={s:0,f:0};
 function readDev(dev){
+  if(dev==='touch')return{steer:tch.s,gas:!!(tch.f&1),brake:!!(tch.f&2),drift:!!(tch.f&4),item:!!(tch.f&8)};
   if(dev==='kb1'||dev==='kb2'){const m=KB[dev];return{steer:(anyKey(m.r)?1:0)-(anyKey(m.l)?1:0),gas:anyKey(m.u),brake:anyKey(m.d),drift:anyKey(m.dr),item:anyKey(m.it)};}
   if(dev&&dev.slice(0,3)==='ph:')return phoneInput(dev);
   if(dev&&dev.slice(0,3)==='pad'){const g=getPad(+dev.slice(3));if(!g)return{steer:0,gas:false,brake:false,drift:false,item:false};
@@ -473,13 +498,13 @@ function rumble(k,s,d){if(!k.human||!k.dev||k.dev.slice(0,3)!=='pad')return;try{
 const slots=[0,1,2,3].map(i=>({name:'Player '+(i+1),color:PCOL[i],device:i===0?'kb1':i===1?'kb2':'off',tune:'balanced',sprite:makeDefaultKart(PCOL[i]),custom:null}));
 const opts={laps:3,skill:.93,fill:true,track:0,mode:'single'};
 const KEY='bgp.v1';
-function save(){try{localStorage.setItem(KEY,JSON.stringify({slots:slots.map(s=>({name:s.name,tune:s.tune,custom:s.custom,device:/^(kb|cpu|off)/.test(s.device)?s.device:'off'})),opts}));}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({slots:slots.map(s=>({name:s.name,tune:s.tune,custom:s.custom,device:/^(kb|cpu|off|touch)/.test(s.device)?s.device:'off'})),opts}));}catch(e){}}
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(!d)return;
   d.slots.forEach((s,i)=>{if(!slots[i])return;slots[i].name=s.name||slots[i].name;if(TUNES[s.tune])slots[i].tune=s.tune;if(s.device)slots[i].device=s.device;
     if(s.custom&&typeof s.custom==='string'&&s.custom.indexOf('data:image/png')===0){const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);slots[i].sprite=c;slots[i].custom=s.custom;renderBay(i);};im.src=s.custom;}});
   if(d.opts){opts.laps=d.opts.laps||3;opts.skill=d.opts.skill||.93;opts.fill=d.opts.fill!==false;opts.track=clamp(d.opts.track|0,0,TRACKS.length-1);opts.mode=['single','cup4','gp8'].indexOf(d.opts.mode)>=0?d.opts.mode:'single';}}catch(e){}}
-const isHuman=s=>s.device[0]==='k'||s.device.slice(0,3)==='pad'||s.device.slice(0,3)==='ph:';
-function devLabel(d){if(d==='kb1')return'Keyboard: WASD';if(d==='kb2')return'Keyboard: arrow keys';if(d==='cpu')return'CPU driver';if(d==='off')return'Not racing';if(d.slice(0,3)==='ph:')return'Phone';return'Gamepad '+(+d.slice(3)+1);}
+const isHuman=s=>s.device[0]==='k'||s.device==='touch'||s.device.slice(0,3)==='pad'||s.device.slice(0,3)==='ph:';
+function devLabel(d){if(d==='kb1')return'Keyboard: WASD';if(d==='kb2')return'Keyboard: arrow keys';if(d==='touch')return'On-screen buttons';if(d==='cpu')return'CPU driver';if(d==='off')return'Not racing';if(d.slice(0,3)==='ph:')return'Phone';return'Gamepad '+(+d.slice(3)+1);}
 const baysEl=$('#bays');
 function renderBay(i){
   const s=slots[i];let el=baysEl.children[i];
@@ -499,8 +524,8 @@ function renderBay(i){
   b.append(mk('Photo',()=>openBench(i),'gold'),mk('Draw',()=>openDraw(i)),mk('Reset',()=>{s.sprite=makeDefaultKart(s.color);s.custom=null;save();renderBay(i);}));
   const lc=document.createElement('label');lc.className='f';lc.textContent='Controller';
   const sel=document.createElement('select');
-  const ds=['kb1','kb2','pad0','pad1','pad2','pad3'].concat(phoneList().map(p=>'ph:'+p.id),['cpu','off']);
-  if(s.device.slice(0,3)==='ph:'&&ds.indexOf(s.device)<0)ds.splice(6,0,s.device);
+  const ds=['kb1','kb2','touch','pad0','pad1','pad2','pad3'].concat(phoneList().map(p=>'ph:'+p.id),['cpu','off']);
+  if(s.device.slice(0,3)==='ph:'&&ds.indexOf(s.device)<0)ds.splice(7,0,s.device);
   ds.forEach(d=>{const o=document.createElement('option');o.value=d;o.textContent=d.slice(0,3)==='ph:'?phoneLabel(d):devLabel(d)+(d.slice(0,3)==='pad'&&getPad(+d.slice(3))?' (connected)':'');if(d===s.device)o.selected=true;sel.appendChild(o);});
   sel.addEventListener('change',()=>{const v=sel.value;if(v!=='cpu'&&v!=='off')slots.forEach((o,j)=>{if(j!==i&&o.device===v)o.device='off';});s.device=v;save();renderAll();});
   lc.appendChild(sel);
@@ -803,6 +828,20 @@ function showJoin(code){$('#joinCode').value=code||lsGet('bgp.pcode')||'';$('#jo
   st.addEventListener('pointerdown',e=>{e.preventDefault();pid=e.pointerId;try{st.setPointerCapture(pid);}catch(x){}x0=e.clientX;st.classList.add('down');setS(0);});
   st.addEventListener('pointermove',e=>{if(e.pointerId!==pid||x0==null)return;setS((e.clientX-x0)/RANGE[sens]);});
   const end=e=>{if(e.pointerId!==pid)return;x0=null;pid=null;st.classList.remove('down');setS(0);};st.addEventListener('pointerup',end);st.addEventListener('pointercancel',end);
+  (function wireTouch(){
+    document.querySelectorAll('#tc .tb').forEach(b=>{const bit=+b.dataset.bit;
+      b.addEventListener('pointerdown',e=>{e.preventDefault();try{b.setPointerCapture(e.pointerId);}catch(x){}tch.f|=bit;b.classList.add('down');});
+      const up=()=>{tch.f&=~bit;b.classList.remove('down');};b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up);b.addEventListener('lostpointercapture',up);b.addEventListener('contextmenu',e=>e.preventDefault());});
+    const st=$('#tSteer'),kn=$('#tKnob');let x0=null,pid=null;
+    const setT=v=>{const r=clamp(v,-1,1),a=Math.abs(r);tch.s=a<.05?0:Math.sign(r)*Math.pow((a-.05)/.95,1.35);const tr=Math.max(10,st.clientWidth/2-kn.clientWidth/2-10);kn.style.transform='translateX('+Math.round(r*tr)+'px)';};
+    st.addEventListener('pointerdown',e=>{e.preventDefault();pid=e.pointerId;try{st.setPointerCapture(pid);}catch(x){}x0=e.clientX;st.classList.add('down');setT(0);});
+    st.addEventListener('pointermove',e=>{if(e.pointerId!==pid||x0==null)return;setT((e.clientX-x0)/RANGE[sens]);});
+    const end=e=>{if(e.pointerId!==pid)return;x0=null;pid=null;st.classList.remove('down');setT(0);};st.addEventListener('pointerup',end);st.addEventListener('pointercancel',end);
+    $('#tPause').addEventListener('pointerdown',e=>{e.preventDefault();setPause(!paused);});
+    const solo=()=>{slots[0].device='touch';for(let i=1;i<4;i++)if(slots[i].device!=='cpu')slots[i].device='off';save();renderAll();toast('Solo on this phone. Tap Start race.');};
+    $('#soloBtn').onclick=solo;
+    $('#joinSolo').onclick=()=>{$('#join').hidden=true;startHost();solo();};
+  })();
   $('#cleave').onclick=leavePhone;
   $('#phoneBtn').onclick=()=>showJoin();
   $('#joinGo').onclick=()=>joinAsPhone($('#joinCode').value,$('#joinName').value);
@@ -982,8 +1021,8 @@ function updateRace(dt){
 }
 
 /* ---------- Rendering ---------- */
-const cv=$('#cv'),ctx=cv.getContext('2d');let CW=0,CH=0,DPR=1;
-function resize(){DPR=Math.min(window.devicePixelRatio||1,1.5);CW=cv.clientWidth;CH=cv.clientHeight;cv.width=Math.max(2,Math.round(CW*DPR));cv.height=Math.max(2,Math.round(CH*DPR));}
+const cv=$('#cv'),ctx=cv.getContext('2d');let CW=0,CH=0,DPR=1,TCH=0;
+function resize(){DPR=Math.min(window.devicePixelRatio||1,1.5);CW=cv.clientWidth;CH=cv.clientHeight;TCH=$('#tc').hidden?0:$('#tc').offsetHeight;cv.width=Math.max(2,Math.round(CW*DPR));cv.height=Math.max(2,Math.round(CH*DPR));}
 function layout(n,w,h){const g=4;if(n===1)return[[0,0,w,h]];if(n===2)return[[0,0,w/2-g/2,h],[w/2+g/2,0,w/2-g/2,h]];const cw=w/2-g/2,ch=h/2-g/2;return[[0,0,cw,ch],[cw+g,0,cw,ch],[0,ch+g,cw,ch],[cw+g,ch+g,cw,ch]];}
 function itemIcon(type,cx,cy,r){
   ctx.save();ctx.translate(cx,cy);
@@ -1044,7 +1083,7 @@ function drawHUD(k,x,y,w,h,ins){
   txt(fmt(Math.max(0,raceT)),x+w/2,y+34*u,26*u,'#fff','center');
   txt(ord(k.rank),x+ins.l+16*u,y+h-ins.b-18*u,92*u,k.rank===1?'#ffd23f':'#fff','left');
   txt(Math.round(k.sp*.36)+' km/h',x+w-ins.r-16*u,y+h-ins.b-18*u,28*u,'#fff','right');
-  if(k.drifting){const f=clamp(k.driftT/2.4,0,1),bw=220*u,bx2=x+w/2-bw/2,by2=y+h-34*u;ctx.fillStyle='rgba(8,12,34,.7)';rr(ctx,bx2,by2,bw,14*u,7*u);ctx.fill();
+  if(k.drifting){const f=clamp(k.driftT/2.4,0,1),bw=220*u,bx2=x+w/2-bw/2,by2=y+h-(ins.tb||0)-34*u;ctx.fillStyle='rgba(8,12,34,.7)';rr(ctx,bx2,by2,bw,14*u,7*u);ctx.fill();
     ctx.fillStyle=k.driftT>=2.4?'#ff5fd2':k.driftT>=1.5?'#ffa733':k.driftT>=.7?'#5ec8ff':'#fff';rr(ctx,bx2,by2,Math.max(10*u,bw*f),14*u,7*u);ctx.fill();}
   let m=null,mc='#fff';
   if(state==='countdown'){const c=Math.ceil(cd);m=cd>3?'READY':String(Math.max(1,c));mc=cd>3?'#ffd23f':c===1?'#ff5a4f':c===2?'#ffa733':'#ffd23f';txt(m,x+w/2,y+h*.45,150*u,mc,'center');txt(TRACKS[curTrack].name,x+w/2,y+h*.2,44*u,'#fff','center');if(cup)txt('Race '+(cup.i+1)+' of '+cup.list.length,x+w/2,y+h*.2+40*u,26*u,'#ffd23f','center');m=null;}
@@ -1069,10 +1108,10 @@ function drawStandings(r){
 }
 function render(){
   ctx.setTransform(DPR,0,0,DPR,0,0);ctx.fillStyle='#050816';ctx.fillRect(0,0,CW,CH);
-  const n=players.length,rs=layout(n,CW,CH);players.forEach((p,i)=>drawView(p,rs[i][0],rs[i][1],rs[i][2],rs[i][3],n===4?{l:i%2?66:0,r:i%2?0:66,t:i>1?52:0,b:i>1?0:52}:{l:0,r:0,t:0,b:0}));
+  const n=players.length,rs=layout(n,CW,CH);const tb=TCH?TCH:0;players.forEach((p,i)=>drawView(p,rs[i][0],rs[i][1],rs[i][2],rs[i][3],n===4?{l:i%2?66:0,r:i%2?0:66,t:i>1?52:0,b:i>1?0:52,tb:tb}:{l:0,r:0,t:0,b:n===1?tb:0,tb:tb}));
   if(n===3)drawStandings(rs[3]);
   else{const mw=n===1?Math.min(240,CW*.26):170,mh=n===1?mw*.75:128;let mx,my;
-    if(n===1){mx=CW-mw-14;my=CH-mh-70;}else if(n===2){mx=CW/2-mw/2;my=CH-mh-10;}else{mx=CW/2-mw/2;my=CH/2-mh/2;}drawMap(mx,my,mw,mh);}
+    if(n===1&&tb){mx=CW-mw-14;my=Math.max(64,CH*.14);}else if(n===1){mx=CW-mw-14;my=CH-mh-70;}else if(n===2){mx=CW/2-mw/2;my=CH-mh-10;}else{mx=CW/2-mw/2;my=CH/2-mh/2;}drawMap(mx,my,mw,mh);}
 }
 
 /* ---------- Flow ---------- */
@@ -1087,9 +1126,10 @@ function startRace(){
   players=karts.filter(k=>k.human).sort((a,b)=>racers[karts.indexOf(a)].slot-racers[karts.indexOf(b)].slot);
   boxes=[];BOXES.forEach(i=>[-70,0,70].forEach(o=>boxes.push({x:TR.x[i]+TR.nx[i]*o,y:TR.y[i]+TR.ny[i]*o,cd:0})));
   buildSecrets();bananas=[];shells=[];parts=[];T=0;raceT=0;cd=4;cdLast=4;goFlash=0;endTimer=-1;window.__grace=0;state='countdown';paused=false;ORDER=orderKarts();
-  $('#garage').hidden=true;$('#bar').hidden=true;$('#race').hidden=false;$('#pause').hidden=true;$('#results').hidden=true;resize();
+  $('#garage').hidden=true;$('#bar').hidden=true;$('#race').hidden=false;$('#pause').hidden=true;$('#results').hidden=true;updateTouch();resize();
 }
-function toGarage(){cup=null;state='garage';renderTracks();updateSecCount();paused=false;$('#race').hidden=true;$('#garage').hidden=false;$('#bar').hidden=false;renderAll();}
+function updateTouch(){const on=state!=='garage'&&slots.some(s=>s.device==='touch');$('#tc').hidden=!on;$('#tPause').hidden=!on;if(!on){tch.s=0;tch.f=0;TCH=0;}}
+function toGarage(){cup=null;state='garage';updateTouch();renderTracks();updateSecCount();paused=false;$('#race').hidden=true;$('#garage').hidden=false;$('#bar').hidden=false;renderAll();}
 function setPause(v){if(state==='garage'||state==='done'&&false)return;paused=v;$('#pause').hidden=!v;}
 function showResults(){
   state='done';const o=karts.slice().sort((a,b)=>b.score-a.score),list=$('#resList');list.textContent='';
