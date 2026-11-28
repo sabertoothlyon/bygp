@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@500;700;800&display=swap">
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
 :root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
@@ -616,34 +616,36 @@ function renderTracks(){
     b.append(cvs,n,e);b.addEventListener('click',()=>{opts.track=i;save();renderTracks();});box.appendChild(b);});
 }
 
-/* ---------- Phone controllers (peer to peer over WebRTC, PeerJS) ---------- */
-/* The big screen registers a peer named bgp-<code>. Phones connect straight to it, so this works on any static host. */
+/* ---------- Phone controllers (free public MQTT relays over WebSockets) ---------- */
+/* Big screen and phones both connect OUT to a public broker, so this works on any static host and through almost any network.
+   Topics: bgp1/<CODE>/up (phone to host), bgp1/<CODE>/dn/<phoneId> (host to phone), bgp1/<CODE>/host (retained presence). */
 const NOPAD={steer:0,gas:false,brake:false,drift:false,item:false};
-const PREFIX='bgp-',CODECH='ABCDEFGHJKLMNPQRSTUVWXYZ';
+const TOPIC='bgp1/',CODECH='ABCDEFGHJKLMNPQRSTUVWXYZ';
+const BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
 const newCode=()=>{let c='';for(let i=0;i<4;i++)c+=CODECH[Math.floor(Math.random()*CODECH.length)];return c;};
 const cleanName=x=>String(x==null?'':x).replace(/[^\w .'\-]/g,'').trim().slice(0,14);
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
 function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
 const CID=(()=>{let c=lsGet('bgp.cid');if(!c||!/^[a-z0-9]{6,12}$/.test(c)){c=Math.random().toString(36).slice(2,10).padEnd(8,'x');lsSet('bgp.cid',c);}return c;})();
-const PEEROPT={debug:0,config:{iceServers:[
-  {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},
-  {urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478'],username:'peerjs',credential:'peerjsp'},
-  {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}]}};
 const joinBase=()=>location.href.split('#')[0].split('?')[0];
+const mqOpts=x=>Object.assign({keepalive:15,connectTimeout:6000,clean:true,protocolVersion:4,clientId:'bgp_'+Math.random().toString(36).slice(2,10)},x);
+function jparse(b){try{return JSON.parse(b.toString());}catch(e){return null;}}
 
 /* Host side */
-let HOST=null,HOSTCODE='',HOSTSTARTED=false;
+let HOSTCODE='',HOSTSTARTED=false,HCL=[],hostUp=false,hostTick=0,hostGiveUp=0;
 const PHONES=new Map();
-function phoneList(){return Array.from(PHONES.values()).filter(p=>p.conn&&p.conn.open);}
-function phoneLabel(d){const p=PHONES.get(d.slice(3));return p&&p.conn&&p.conn.open?'Phone: '+(p.name||'guest'):'Phone (offline)';}
+function phoneList(){return Array.from(PHONES.values()).filter(p=>p.on);}
+function phoneLabel(d){const p=PHONES.get(d.slice(3));return p&&p.on?'Phone: '+(p.name||'guest'):'Phone (offline)';}
 function phoneInput(dev){
-  const p=PHONES.get(dev.slice(3));if(!p||!p.conn||!p.conn.open||performance.now()-p.seen>2500)return NOPAD;
+  const p=PHONES.get(dev.slice(3));if(!p||!p.on||performance.now()-p.seen>2500)return NOPAD;
   const f=p.f|0;return{steer:clamp((p.s|0)/20,-1,1),gas:!!(f&1),brake:!!(f&2),drift:!!(f&4),item:!!(f&8)};
 }
+function hostPub(topic,obj,retain){HCL.forEach(c=>{if(c.connected){try{c.publish(topic,obj==null?'':JSON.stringify(obj),{qos:0,retain:!!retain});}catch(e){}}});}
 function publishAssign(){
-  PHONES.forEach(p=>{if(!p.conn||!p.conn.open)return;
+  if(!hostUp)return;
+  PHONES.forEach(p=>{if(!p.on)return;
     const i=slots.findIndex(s=>s.device==='ph:'+p.id),m=i>=0?{t:'asg',n:i+1,c:slots[i].color}:{t:'asg',n:0,c:''},j=JSON.stringify(m);
-    if(p.lastAsg===j)return;p.lastAsg=j;try{p.conn.send(m);}catch(e){}});
+    if(p.lastAsg===j)return;p.lastAsg=j;hostPub(TOPIC+HOSTCODE+'/dn/'+p.id,m,false);});
 }
 function phonesChanged(){updatePhonePanel();autoAssign();renderAll();}
 function updatePhonePanel(){
@@ -668,43 +670,51 @@ function showHostReady(){
   try{const q=qrcode(0,'M');q.addData(joinBase()+'?join='+HOSTCODE);q.make();const im=$('#phoneQR');im.src=q.createDataURL(4,2);im.hidden=false;}catch(e){$('#phoneQR').hidden=true;}
   updatePhonePanel();
 }
-function acceptPhone(conn){
-  let id=null;
-  conn.on('data',m=>{
-    if(!m||typeof m!=='object')return;
-    if(m.t==='hi'){
-      const cid=String(m.cid||'').replace(/[^a-z0-9]/g,'').slice(0,12)||conn.peer.replace(/[^a-z0-9]/gi,'').slice(0,12);id=cid;
-      const old=PHONES.get(cid);if(old&&old.conn&&old.conn!==conn){try{old.conn.close();}catch(e){}}
-      PHONES.set(cid,{id:cid,name:cleanName(m.name)||'Guest',s:0,f:0,conn:conn,seen:performance.now(),lastAsg:''});phonesChanged();
-    }else if(m.t==='in'&&id){const p=PHONES.get(id);if(p&&p.conn===conn){p.s=clamp(+m.s||0,-20,20);p.f=(+m.f||0)&15;p.seen=performance.now();}}
-  });
-  const gone=()=>{if(!id)return;const p=PHONES.get(id);if(p&&p.conn===conn){p.s=0;p.f=0;if(state==='garage')phonesChanged();else updatePhonePanel();}};
-  conn.on('close',gone);conn.on('error',gone);
+function onUp(m){
+  if(!m||typeof m!=='object')return;
+  const id=String(m.c||'').replace(/[^a-z0-9]/g,'').slice(0,12);if(!id)return;
+  let p=PHONES.get(id);
+  if(m.t==='bye'){if(p&&p.on){p.on=false;p.s=0;p.f=0;phonesChanged();}return;}
+  if(m.t!=='in'&&m.t!=='hi')return;
+  const fresh=!p||!p.on;
+  if(!p){p={id:id,name:'',s:0,f:0,seen:0,on:false,lastAsg:''};PHONES.set(id,p);}
+  p.name=cleanName(m.name)||p.name||'Guest';p.s=clamp(+m.s||0,-20,20);p.f=(+m.f||0)&15;p.seen=performance.now();p.on=true;
+  if(m.t==='hi')p.lastAsg='';
+  if(fresh)phonesChanged();else if(m.t==='hi')publishAssign();
 }
-function openHost(tries){
-  $('#phoneCode').textContent='....';
-  let peer;try{peer=new Peer(PREFIX+HOSTCODE.toLowerCase(),PEEROPT);}catch(e){phoneUnavailable();return;}
-  HOST=peer;
-  peer.on('open',()=>{lsSet('bgp.code',HOSTCODE);showHostReady();});
-  peer.on('connection',acceptPhone);
-  peer.on('disconnected',()=>{try{if(HOST===peer&&!peer.destroyed)peer.reconnect();}catch(e){}});
-  peer.on('error',err=>{
-    const t=err&&err.type;
-    if(t==='unavailable-id'&&tries<8){try{peer.destroy();}catch(e){}HOSTCODE=newCode();openHost(tries+1);return;}
-    if(t==='network'||t==='server-error'||t==='socket-error'||t==='socket-closed')phoneUnavailable('Could not reach the free connection service. Check your internet connection, then reload.');
+function connectHost(url){
+  const base=TOPIC+HOSTCODE;
+  const c=mqtt.connect(url,mqOpts({reconnectPeriod:2000,will:{topic:base+'/host',payload:'',retain:true,qos:0}}));
+  c.on('connect',()=>{
+    c.subscribe(base+'/up',{qos:0});c.publish(base+'/host',JSON.stringify({t:'host'}),{qos:0,retain:true});
+    if(!hostUp){hostUp=true;clearTimeout(hostGiveUp);showHostReady();}
   });
+  c.on('message',(t,b)=>onUp(jparse(b)));
+  c.on('error',()=>{});
+  return c;
+}
+function startHostNet(){
+  HCL.forEach(c=>{try{c.end(true);}catch(e){}});HCL=[];hostUp=false;clearInterval(hostTick);clearTimeout(hostGiveUp);
+  $('#phoneCode').textContent='....';$('#phoneQR').hidden=true;
+  HCL=BROKERS.map(connectHost);
+  hostGiveUp=setTimeout(()=>{if(!hostUp)phoneUnavailable('Could not reach the free relay service. Check this device has internet, then reload.');},12000);
+  hostTick=setInterval(()=>{
+    const now=performance.now();let ch=false;
+    PHONES.forEach(p=>{if(p.on&&now-p.seen>6000){p.on=false;p.s=0;p.f=0;ch=true;}});
+    if(ch)phonesChanged();else{PHONES.forEach(p=>{p.lastAsg='';});publishAssign();}
+  },2000);
 }
 function startHost(){
   if(HOSTSTARTED)return;HOSTSTARTED=true;
-  if(typeof Peer==='undefined'){phoneUnavailable('The connection library did not load. Check your internet connection, then reload.');return;}
-  HOSTCODE=(lsGet('bgp.code')||'').toUpperCase();if(!/^[A-Z]{4}$/.test(HOSTCODE))HOSTCODE=newCode();
-  openHost(0);
+  if(typeof mqtt==='undefined'){phoneUnavailable('The connection library did not load. Check your internet connection, then reload.');return;}
+  HOSTCODE=(lsGet('bgp.code')||'').toUpperCase();if(!/^[A-Z]{4}$/.test(HOSTCODE)){HOSTCODE=newCode();}lsSet('bgp.code',HOSTCODE);
+  startHostNet();
 }
 $('#newCode').onclick=()=>{
-  if(!HOST)return;
-  PHONES.forEach(p=>{try{p.conn.close();}catch(e){}});PHONES.clear();try{HOST.destroy();}catch(e){}
-  slots.forEach(s=>{if(s.device.slice(0,3)==='ph:')s.device='off';});
-  HOSTCODE=newCode();openHost(0);renderAll();toast('New code. Old phones are disconnected.');
+  if(!HOSTSTARTED)return;
+  PHONES.clear();slots.forEach(s=>{if(s.device.slice(0,3)==='ph:')s.device='off';});
+  HCL.forEach(c=>{try{c.publish(TOPIC+HOSTCODE+'/host','',{retain:true});}catch(e){}});
+  HOSTCODE=newCode();lsSet('bgp.code',HOSTCODE);startHostNet();renderAll();toast('New code. Old phones are disconnected.');
 };
 $('#copyLink').onclick=()=>{
   const u=joinBase()+'?join='+HOSTCODE;
@@ -713,44 +723,57 @@ $('#copyLink').onclick=()=>{
 
 /* Phone side */
 const ctl={s:0,f:0};
-let PH=null,PHCONN=null,phMe='',phCode='',phWake=null,phBeat=0,phWanted=false,phRetry=0,phTimer=0;
-function sendState(){const c=PHCONN;if(c&&c.open){try{c.send({t:'in',s:Math.round(ctl.s*20),f:ctl.f});}catch(e){}}}
+let PHC=null,phMe='',phCode='',phWake=null,phBeat=0,phWanted=false,phRetry=0,phTimer=0,phHost=false,phAsg=false;
+function sendState(){
+  const c=PHC;if(!c||!c.connected||!phHost)return;
+  try{c.publish(TOPIC+phCode+'/up',JSON.stringify({t:phAsg?'in':'hi',c:CID,name:phMe,s:Math.round(ctl.s*20),f:ctl.f}),{qos:0});}catch(e){}
+}
 function showCtrl(on){$('#ctrl').hidden=!on;$('#garage').hidden=on;$('#bar').hidden=on;if(!on){try{if(phWake)phWake.release();}catch(e){}phWake=null;}}
 async function grabWake(){try{if(navigator.wakeLock&&!document.hidden)phWake=await navigator.wakeLock.request('screen');}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(phWanted&&!document.hidden)grabWake();});
 function setCtrlStatus(tag,col,txt){$('#ctag').textContent=tag;$('#ctag').style.background=col||'#2f4296';$('#cstat').textContent=txt;}
 function teardownPhone(){
-  clearTimeout(phTimer);clearTimeout(phRetry);clearInterval(phBeat);phBeat=0;
-  try{if(PHCONN)PHCONN.close();}catch(e){}try{if(PH)PH.destroy();}catch(e){}PH=null;PHCONN=null;
+  clearTimeout(phTimer);clearTimeout(phRetry);clearInterval(phBeat);phBeat=0;phHost=false;phAsg=false;
+  const c=PHC;PHC=null;if(c){try{c.removeAllListeners();c.on('error',()=>{});c.end(true);}catch(e){}}
 }
 function phoneFail(msg){
   teardownPhone();
   if(phWanted){setCtrlStatus('P?','#2f4296',msg+' Retrying...');phRetry=setTimeout(()=>{if(phWanted)phoneConnect();},1000);return;}
   $('#joinGo').disabled=false;$('#joinMsg').textContent=msg;
 }
+function phoneEnter(){
+  if(!phWanted){phWanted=true;$('#join').hidden=true;$('#cname').textContent=phMe;showCtrl(true);grabWake();}
+  clearInterval(phBeat);phBeat=setInterval(sendState,150);sendState();
+}
 function phoneConnect(){
   teardownPhone();
-  if(typeof Peer==='undefined'){phoneFail('The connection library did not load. Check your internet connection, then reload.');return;}
-  let peer,opened=false,svcUp=false;
-  try{peer=new Peer(PEEROPT);}catch(e){phoneFail('Could not start a connection.');return;}
-  PH=peer;
-  phTimer=setTimeout(()=>{if(opened||PH!==peer)return;phoneFail(svcUp?'Reached the service but could not link to the big screen. Check the code matches the one on screen right now, and that its page is open.':'Could not reach the connection service. Check this phone has internet, then try again.');},20000);
-  peer.on('open',()=>{
-    svcUp=true;const conn=peer.connect(PREFIX+phCode.toLowerCase(),{serialization:'json'});PHCONN=conn;
-    conn.on('open',()=>{
-      opened=true;clearTimeout(phTimer);conn.send({t:'hi',cid:CID,name:phMe});
-      if(!phWanted){phWanted=true;$('#join').hidden=true;$('#cname').textContent=phMe;showCtrl(true);grabWake();}
-      setCtrlStatus('P?','#2f4296','Connected');sendState();
-      clearInterval(phBeat);phBeat=setInterval(sendState,100);
+  if(typeof mqtt==='undefined'){phoneFail('The connection library did not load. Check your internet connection, then reload.');return;}
+  tryBroker(0);
+}
+function tryBroker(bi){
+  if(bi>=BROKERS.length){phoneFail('Could not reach the relay service. Check this phone has internet. Some Wi-Fi networks block it, so try cellular.');return;}
+  const base=TOPIC+phCode;let done=false,c;
+  try{c=mqtt.connect(BROKERS[bi],mqOpts({reconnectPeriod:0,will:{topic:base+'/up',payload:JSON.stringify({t:'bye',c:CID}),qos:0,retain:false}}));}catch(e){tryBroker(bi+1);return;}
+  PHC=c;
+  const next=()=>{if(done)return;done=true;clearTimeout(phTimer);try{c.removeAllListeners();c.on('error',()=>{});c.end(true);}catch(e){}if(PHC===c){PHC=null;tryBroker(bi+1);}};
+  phTimer=setTimeout(next,7000);
+  c.on('error',next);
+  c.on('connect',()=>{
+    if(done)return;done=true;clearTimeout(phTimer);
+    c.on('error',()=>{});
+    c.on('message',(t,b)=>{
+      if(PHC!==c)return;
+      if(t===base+'/host'){
+        if(b.length===0){phHost=false;phAsg=false;setCtrlStatus('P?','#2f4296','Waiting for the big screen');return;}
+        if(!phHost){phHost=true;clearTimeout(phTimer);setCtrlStatus('P?','#2f4296','Connected');phoneEnter();}
+      }else if(t===base+'/dn/'+CID){
+        const m=jparse(b);if(!m||m.t!=='asg')return;phAsg=true;
+        if(m.n)setCtrlStatus('P'+m.n,/^#[0-9a-f]{3,8}$/i.test(m.c)?m.c:'#2f4296','You are P'+m.n);else{phAsg=false;setCtrlStatus('P?','#2f4296','Connected. Ask the host to give you a bay.');}
+      }
     });
-    conn.on('data',m=>{if(m&&m.t==='asg'){if(m.n)setCtrlStatus('P'+m.n,/^#[0-9a-f]{3,8}$/i.test(m.c)?m.c:'#2f4296','You are P'+m.n);else setCtrlStatus('P?','#2f4296','Connected. Ask the host to give you a bay.');}});
-    let ice='?';conn.on('iceStateChanged',st=>{ice=st;});
-    const lost=why=>{if(PHCONN===conn&&PH===peer)phoneFail('Connection lost ('+why+', link '+ice+').');};
-    conn.on('close',()=>lost('closed'));conn.on('error',e=>lost('error '+((e&&(e.type||e.message))||'')));
-  });
-  peer.on('error',err=>{
-    if(PH!==peer)return;const t=err&&err.type;
-    phoneFail(t==='peer-unavailable'?'No room with that code. Check the code on the big screen.':'Could not connect ('+(t||'error')+').');
+    c.on('close',()=>{if(PHC===c)phoneFail('Connection lost.');});
+    c.subscribe([base+'/host',base+'/dn/'+CID],{qos:0});
+    phTimer=setTimeout(()=>{if(PHC===c&&!phHost)phoneFail('Reached the relay, but no big screen is using that code. Check it matches the code on screen right now.');},9000);
   });
 }
 function joinAsPhone(code,name){
@@ -759,7 +782,11 @@ function joinAsPhone(code,name){
   phMe=cleanName(name)||'Guest';phCode=code;lsSet('bgp.pcode',code);lsSet('bgp.pname',phMe);
   $('#joinGo').disabled=true;msg.textContent='Connecting...';phWanted=false;phoneConnect();
 }
-function leavePhone(){phWanted=false;teardownPhone();showCtrl(false);$('#joinGo').disabled=false;$('#joinMsg').textContent='';}
+function leavePhone(){
+  phWanted=false;const c=PHC;
+  try{if(c&&c.connected)c.publish(TOPIC+phCode+'/up',JSON.stringify({t:'bye',c:CID}),{qos:0});}catch(e){}
+  teardownPhone();showCtrl(false);$('#joinGo').disabled=false;$('#joinMsg').textContent='';
+}
 function showJoin(code){$('#joinCode').value=code||lsGet('bgp.pcode')||'';$('#joinName').value=lsGet('bgp.pname')||'';$('#joinMsg').textContent='';$('#joinGo').disabled=false;$('#join').hidden=false;}
 (function wireCtrl(){
   document.querySelectorAll('#ctrl .cb').forEach(b=>{const bit=+b.dataset.bit;
