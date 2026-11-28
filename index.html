@@ -212,7 +212,7 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
     </div>
   </div>
   <section id="ctrl" hidden>
-    <div class="ctop"><span id="ctag">P?</span><b id="cname"></b><span id="cstat">Connecting</span><button class="btn" id="cleave" type="button">Leave</button></div>
+    <div class="ctop"><span id="ctag">P?</span><b id="cname"></b><span id="cstat">Connecting</span><select id="csens" aria-label="Steering sensitivity" style="width:auto"><option value="low">Steer: gentle</option><option value="med">Steer: normal</option><option value="high">Steer: sharp</option></select><button class="btn" id="cleave" type="button">Leave</button></div>
     <div class="cgrid">
       <div id="cSteer" class="csteer"><div class="track"></div><div id="cKnob"></div><span>DRAG TO STEER</span></div>
       <button class="cb item" data-bit="8" type="button">ITEM</button>
@@ -638,7 +638,9 @@ function phoneList(){return Array.from(PHONES.values()).filter(p=>p.on);}
 function phoneLabel(d){const p=PHONES.get(d.slice(3));return p&&p.on?'Phone: '+(p.name||'guest'):'Phone (offline)';}
 function phoneInput(dev){
   const p=PHONES.get(dev.slice(3));if(!p||!p.on||performance.now()-p.seen>2500)return NOPAD;
-  const f=p.f|0;return{steer:clamp((p.s|0)/20,-1,1),gas:!!(f&1),brake:!!(f&2),drift:!!(f&4),item:!!(f&8)};
+  const now=performance.now(),dt=Math.min(.1,(now-(p.smT||now))/1000);p.smT=now;
+  p.sm=(p.sm||0)+(clamp((p.s|0)/20,-1,1)-(p.sm||0))*(1-Math.exp(-dt*22));if(Math.abs(p.sm)<.01)p.sm=0;
+  const f=p.f|0;return{steer:p.sm,gas:!!(f&1),brake:!!(f&2),drift:!!(f&4),item:!!(f&8)};
 }
 function hostPub(topic,obj,retain){HCL.forEach(c=>{if(c.connected){try{c.publish(topic,obj==null?'':JSON.stringify(obj),{qos:0,retain:!!retain});}catch(e){}}});}
 function publishAssign(){
@@ -723,11 +725,13 @@ $('#copyLink').onclick=()=>{
 
 /* Phone side */
 const ctl={s:0,f:0};
+let lastSend=0,steerT=0;
 let PHC=null,phMe='',phCode='',phWake=null,phBeat=0,phWanted=false,phRetry=0,phTimer=0,phHost=false,phAsg=false;
 function sendState(){
-  const c=PHC;if(!c||!c.connected||!phHost)return;
+  const c=PHC;if(!c||!c.connected||!phHost)return;lastSend=performance.now();
   try{c.publish(TOPIC+phCode+'/up',JSON.stringify({t:phAsg?'in':'hi',c:CID,name:phMe,s:Math.round(ctl.s*20),f:ctl.f}),{qos:0});}catch(e){}
 }
+function sendSteer(){const gap=performance.now()-lastSend;if(gap>=40)sendState();else if(!steerT)steerT=setTimeout(()=>{steerT=0;sendState();},40-gap);}
 function showCtrl(on){$('#ctrl').hidden=!on;$('#garage').hidden=on;$('#bar').hidden=on;if(!on){try{if(phWake)phWake.release();}catch(e){}phWake=null;}}
 async function grabWake(){try{if(navigator.wakeLock&&!document.hidden)phWake=await navigator.wakeLock.request('screen');}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(phWanted&&!document.hidden)grabWake();});
@@ -743,7 +747,7 @@ function phoneFail(msg){
 }
 function phoneEnter(){
   if(!phWanted){phWanted=true;$('#join').hidden=true;$('#cname').textContent=phMe;showCtrl(true);grabWake();}
-  clearInterval(phBeat);phBeat=setInterval(sendState,150);sendState();
+  clearInterval(phBeat);phBeat=setInterval(sendState,200);sendState();
 }
 function phoneConnect(){
   teardownPhone();
@@ -793,9 +797,11 @@ function showJoin(code){$('#joinCode').value=code||lsGet('bgp.pcode')||'';$('#jo
     b.addEventListener('pointerdown',e=>{e.preventDefault();try{b.setPointerCapture(e.pointerId);}catch(x){}ctl.f|=bit;b.classList.add('down');sendState();});
     const up=()=>{ctl.f&=~bit;b.classList.remove('down');sendState();};b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up);b.addEventListener('lostpointercapture',up);b.addEventListener('contextmenu',e=>e.preventDefault());});
   const st=$('#cSteer'),kn=$('#cKnob');let x0=null,pid=null;
-  const setS=v=>{ctl.s=clamp(v,-1,1);kn.style.transform='translateX('+Math.round(ctl.s*70)+'px)';sendState();};
+  const RANGE={low:210,med:150,high:105};let sens=lsGet('bgp.sens');if(!RANGE[sens])sens='med';
+  const sel=$('#csens');sel.value=sens;sel.addEventListener('change',()=>{sens=sel.value;lsSet('bgp.sens',sens);});
+  const setS=v=>{const r=clamp(v,-1,1),a=Math.abs(r);ctl.s=a<.05?0:Math.sign(r)*Math.pow((a-.05)/.95,1.35);kn.style.transform='translateX('+Math.round(r*70)+'px)';sendSteer();};
   st.addEventListener('pointerdown',e=>{e.preventDefault();pid=e.pointerId;try{st.setPointerCapture(pid);}catch(x){}x0=e.clientX;st.classList.add('down');setS(0);});
-  st.addEventListener('pointermove',e=>{if(e.pointerId!==pid||x0==null)return;setS((e.clientX-x0)/80);});
+  st.addEventListener('pointermove',e=>{if(e.pointerId!==pid||x0==null)return;setS((e.clientX-x0)/RANGE[sens]);});
   const end=e=>{if(e.pointerId!==pid)return;x0=null;pid=null;st.classList.remove('down');setS(0);};st.addEventListener('pointerup',end);st.addEventListener('pointercancel',end);
   $('#cleave').onclick=leavePhone;
   $('#phoneBtn').onclick=()=>showJoin();
