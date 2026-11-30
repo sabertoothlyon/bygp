@@ -111,6 +111,11 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
 .tcard small{color:var(--muted)}
 .tcard.on{border-color:var(--gold);background:var(--panel2);box-shadow:0 0 0 3px #ffd23f55}
 .tcard:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.tcard.add{align-items:center;justify-content:center;text-align:center;border-style:dashed;min-height:150px;gap:6px}
+.tcard.add .plus{font:400 46px/1 var(--display);color:var(--gold)}
+.tcard.add b{color:var(--gold)}
+.lvrange{flex-direction:row!important;align-items:center;gap:8px;text-transform:none!important;letter-spacing:0!important}
+#lvSrc,#lvOut{max-width:100%;height:auto;display:block}
 .big-in{background:var(--panel2);border:2px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;font:400 44px var(--display);letter-spacing:.3em;text-align:center;text-transform:uppercase}
 .big-in.small{font:800 20px var(--body);letter-spacing:0;text-transform:none}
 #ctrl{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;gap:10px;touch-action:none;user-select:none;-webkit-user-select:none;
@@ -225,6 +230,29 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
           <div class="row-btns"><button class="btn gold" id="dpUse" type="button">Use this drawing</button><button class="btn" id="dpCancel" type="button">Cancel</button><span class="msg" id="dpMsg"></span></div>
         </div>
       </div>
+    </div>
+  </div>
+  <div class="modal" id="lvl" hidden>
+    <div class="sheet" role="dialog" aria-label="Make a level from a drawing">
+      <h2>Level from a drawing</h2>
+      <p style="margin:0 0 8px;color:var(--muted)">Draw a closed loop on paper with a dark marker. A single line is the middle of the road. Photograph it from above, in good light, with the whole loop in frame. It must not cross itself.</p>
+      <div class="ctl"><label class="btn gold" for="lvFile">Take or choose a photo</label><input type="file" id="lvFile" accept="image/*" capture="environment" hidden>
+        <span class="pill">You can also drop an image here or paste one</span></div>
+      <div class="wbgrid" style="margin-top:10px">
+        <div><div class="cv-box"><canvas id="lvSrc" width="320" height="240"></canvas></div><small class="pill" style="display:inline-block;margin-top:6px">What the game saw. Pink is ink, yellow is the road line.</small></div>
+        <div><div class="cv-box"><canvas id="lvOut" width="360" height="240"></canvas></div><small class="pill" style="display:inline-block;margin-top:6px">Your track</small></div>
+      </div>
+      <div class="ctl">
+        <label class="f lvrange">Ink sensitivity <input type="range" id="lvThr" min="8" max="90" value="30"></label>
+        <label class="f lvrange">Gap closing <input type="range" id="lvGap" min="0" max="8" value="2"></label>
+        <label class="f lvrange"><input type="checkbox" id="lvInv"> Light ink on dark paper</label>
+        <label class="f lvrange">Drawn as <select id="lvMode"><option value="line">One line or a thick road</option><option value="edges">Two edges (inner and outer)</option></select></label>
+      </div>
+      <div class="ctl">
+        <label class="f lvrange">Scenery <select id="lvTheme"></select></label>
+        <label class="f lvrange">Name <input id="lvName" maxlength="24" style="background:var(--panel2);border:2px solid var(--line);border-radius:10px;padding:6px 10px;color:inherit;font:inherit"></label>
+      </div>
+      <div class="row-btns"><button class="btn gold" id="lvUse" type="button" disabled>Use this level</button><button class="btn" id="lvCancel" type="button">Cancel</button><button class="btn" id="lvDel" type="button" hidden>Remove my level</button><span class="msg" id="lvMsg"></span></div>
     </div>
   </div>
   <div class="modal" id="join" hidden>
@@ -564,6 +592,255 @@ const DEF_CANV=[];
 function defaultSprite(i,color){return DEF_CANV[i]||makeDefaultKart(color);}
 DEF_SPR.forEach((u,i)=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);DEF_CANV[i]=c;if(!slots[i].custom){slots[i].sprite=c;renderBay(i);}};im.src=u;});
 const opts={laps:3,skill:.93,fill:true,track:0,mode:'single'};
+/* ---------- Custom level: photograph a drawing of a track, race on it ---------- */
+const BASE_N=TRACKS.length,LVKEY='bgp.lvl.v1';
+const LV={img:null,res:null,busy:false};
+function hashStr(s){let h=7;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return(h>>>0).toString(36);}
+function mkLevelDef(name,theme,cp){return{id:'custom-'+hashStr(JSON.stringify(cp)),name:String(name||'My Drawing Circuit').slice(0,24),env:'Your drawing',theme:theme,cp:cp,custom:true};}
+function setCustomLevel(def){
+  const g=buildGeo(def.cp);
+  if(TRACKS.length>BASE_N){TRACKS[BASE_N]=def;GEO[BASE_N]=g;}else{TRACKS.push(def);GEO.push(g);}
+  bakeCache.i=-1;bakeCache.c=null;
+}
+function clearCustomLevel(){
+  if(TRACKS.length>BASE_N){TRACKS.length=BASE_N;GEO.length=BASE_N;}
+  bakeCache.i=-1;bakeCache.c=null;if(opts.track>=BASE_N)opts.track=0;
+  try{localStorage.removeItem(LVKEY);}catch(e){}
+}
+function restoreCustom(){
+  try{const d=JSON.parse(localStorage.getItem(LVKEY)||'null');
+    if(d&&Array.isArray(d.cp)&&d.cp.length>=8&&THEMES[d.theme]&&d.cp.every(p=>Array.isArray(p)&&isFinite(p[0])&&isFinite(p[1])))setCustomLevel(mkLevelDef(d.name,d.theme,d.cp));}catch(e){}
+}
+restoreCustom();
+
+/* --- image processing helpers (all on flat typed arrays) --- */
+function boxBlur(src,w,h,r){
+  const I=new Float64Array((w+1)*(h+1));
+  for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){row+=src[y*w+x];I[(y+1)*(w+1)+x+1]=I[y*(w+1)+x+1]+row;}}
+  const o=new Float32Array(w*h);
+  for(let y=0;y<h;y++){const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);
+    for(let x=0;x<w;x++){const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1);
+      o[y*w+x]=(I[y1*(w+1)+x1]-I[y0*(w+1)+x1]-I[y1*(w+1)+x0]+I[y0*(w+1)+x0])/((x1-x0)*(y1-y0));}}
+  return o;
+}
+function morph(a,w,h,r,dil){ /* separable square dilate (max) or erode (min) */
+  if(r<=0)return a;
+  const t=new Uint8Array(w*h),o=new Uint8Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let v=dil?0:1;for(let k=-r;k<=r;k++){const xx=x+k;const p=xx<0||xx>=w?(dil?0:0):a[y*w+xx];if(dil){if(p){v=1;break;}}else if(!p){v=0;break;}}t[y*w+x]=v;}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let v=dil?0:1;for(let k=-r;k<=r;k++){const yy=y+k;const p=yy<0||yy>=h?0:t[yy*w+x];if(dil){if(p){v=1;break;}}else if(!p){v=0;break;}}o[y*w+x]=v;}
+  return o;
+}
+function components(a,w,h){ /* 8-connected labels; returns {lab,sizes} */
+  const lab=new Int32Array(w*h),sizes=[0];let n=0;const st=[];
+  for(let s=0;s<w*h;s++){if(!a[s]||lab[s])continue;n++;let c=0;st.push(s);lab[s]=n;
+    while(st.length){const p=st.pop();c++;const px=p%w,py=(p/w)|0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const x=px+dx,y=py+dy;if(x<0||y<0||x>=w||y>=h)continue;const q=y*w+x;if(a[q]&&!lab[q]){lab[q]=n;st.push(q);}}}
+    sizes.push(c);}
+  return{lab,sizes,n};
+}
+function fillEnclosed(a,w,h){ /* 1 where pixel is ink or cannot reach the border through non-ink */
+  const out=new Uint8Array(w*h),st=[];
+  const push=p=>{if(!a[p]&&!out[p]){out[p]=2;st.push(p);}};
+  for(let x=0;x<w;x++){push(x);push((h-1)*w+x);}for(let y=0;y<h;y++){push(y*w);push(y*w+w-1);}
+  while(st.length){const p=st.pop(),px=p%w,py=(p/w)|0;
+    if(px>0)push(p-1);if(px<w-1)push(p+1);if(py>0)push(p-w);if(py<h-1)push(p+w);}
+  const r=new Uint8Array(w*h);for(let i=0;i<w*h;i++)r[i]=out[i]===2?0:1;return r;
+}
+function thin(a,w,h){ /* Zhang-Suen */
+  for(let x=0;x<w;x++){a[x]=0;a[(h-1)*w+x]=0;}for(let y=0;y<h;y++){a[y*w]=0;a[y*w+w-1]=0;}
+  let ch=true,guard=0;
+  while(ch&&guard++<400){ch=false;
+    for(let pass=0;pass<2;pass++){const del=[];
+      for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(!a[i])continue;
+        const p2=a[i-w],p3=a[i-w+1],p4=a[i+1],p5=a[i+w+1],p6=a[i+w],p7=a[i+w-1],p8=a[i-1],p9=a[i-w-1];
+        const B=p2+p3+p4+p5+p6+p7+p8+p9;if(B<2||B>6)continue;
+        const A=(!p2&&p3?1:0)+(!p3&&p4?1:0)+(!p4&&p5?1:0)+(!p5&&p6?1:0)+(!p6&&p7?1:0)+(!p7&&p8?1:0)+(!p8&&p9?1:0)+(!p9&&p2?1:0);if(A!==1)continue;
+        if(pass===0){if(p2*p4*p6||p4*p6*p8)continue;}else{if(p2*p4*p8||p2*p6*p8)continue;}
+        del.push(i);}
+      if(del.length){ch=true;for(const k of del)a[k]=0;}}}
+  return a;
+}
+function nbrs(a,w,i){let c=0;c+=a[i-w-1]+a[i-w]+a[i-w+1]+a[i-1]+a[i+1]+a[i+w-1]+a[i+w]+a[i+w+1];return c;}
+function prune(a,w,h){ /* eat every spur until only closed loops remain */
+  let list=[];for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++)if(a[y*w+x])list.push(y*w+x);
+  for(let pass=0;pass<6000;pass++){const keep=[],kill=[];
+    for(const i of list){if(nbrs(a,w,i)<=1)kill.push(i);else keep.push(i);}
+    if(!kill.length)break;for(const i of kill)a[i]=0;list=keep;}
+  return list;
+}
+function walkLoop(a,w,list){ /* follow the skeleton around once, preferring straight on */
+  if(!list.length)return null;
+  const seen=new Set(),D=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]];
+  let cur=list[0],path=[cur],dir=null;seen.add(cur);
+  for(;;){let best=-1,bs=1e9,nd=null;const cx=cur%w,cy=(cur/w)|0;
+    for(const d of D){const q=(cy+d[1])*w+cx+d[0];if(!a[q]||seen.has(q))continue;
+      const turn=dir?Math.abs(Math.atan2(d[1],d[0])-Math.atan2(dir[1],dir[0])):0;const t=turn>Math.PI?2*Math.PI-turn:turn;
+      const sc=t+(d[0]&&d[1]?.35:0);if(sc<bs){bs=sc;best=q;nd=d;}}
+    if(best<0)break;dir=nd;cur=best;seen.add(cur);path.push(cur);}
+  const s=path[0],e=path[path.length-1];
+  const gap=Math.hypot((s%w)-(e%w),((s/w)|0)-((e/w)|0));
+  return{path:path.map(p=>[p%w,(p/w)|0]),gap:gap,cover:path.length/list.length};
+}
+function segX(a,b,c,d){const o=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);const d1=o(a,b,c),d2=o(a,b,d),d3=o(c,d,a),d4=o(c,d,b);return d1*d2<0&&d3*d4<0;}
+function selfCross(pts){const n=pts.length;for(let i=0;i<n;i++)for(let j=i+2;j<n;j++){if(i===0&&j===n-1)continue;if(segX(pts[i],pts[(i+1)%n],pts[j],pts[(j+1)%n]))return true;}return false;}
+
+/* --- geometry: smooth, resample, orient, validate, auto-fix --- */
+function resampleLoop(pts,m){
+  const n=pts.length,cum=[0];for(let i=1;i<=n;i++){const a=pts[i-1],b=pts[i%n];cum.push(cum[i-1]+Math.hypot(b[0]-a[0],b[1]-a[1]));}
+  const L=cum[n],out=[];let j=0;
+  for(let k=0;k<m;k++){const t=L*k/m;while(cum[j+1]<t)j++;const f=(t-cum[j])/Math.max(1e-9,cum[j+1]-cum[j]),a=pts[j],b=pts[(j+1)%n];out.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]);}
+  return{pts:out,len:L};
+}
+function smoothLoop(pts,win){const n=pts.length,o=[];for(let i=0;i<n;i++){let sx=0,sy=0;for(let k=-win;k<=win;k++){const p=pts[(i+k+n*4)%n];sx+=p[0];sy+=p[1];}o.push([sx/(2*win+1),sy/(2*win+1)]);}return o;}
+function lvMetrics(geo){
+  const bad=[];let minR=1e9;
+  for(let i=0;i<N;i++){const a=(i-8+N)%N,b=(i+8)%N,ax=geo.x[a],ay=geo.y[a],bx=geo.x[i],by=geo.y[i],cx=geo.x[b],cy=geo.y[b];
+    const ar=Math.abs((bx-ax)*(cy-ay)-(cx-ax)*(by-ay))/2,la=Math.hypot(bx-ax,by-ay),lb=Math.hypot(cx-bx,cy-by),lc=Math.hypot(cx-ax,cy-ay);
+    const R=ar<1e-6?1e9:la*lb*lc/(4*ar);if(R<minR)minR=R;if(R<150)bad.push(i);}
+  let minC=1e9;const bc=[];
+  for(let i=0;i<N;i+=3)for(let j=i+3;j<N;j+=3){const dd=Math.min(j-i,N-(j-i));if(dd<N/14)continue;
+    const d=Math.hypot(geo.x[i]-geo.x[j],geo.y[i]-geo.y[j]);if(d<minC)minC=d;if(d<340)bc.push(i,j);}
+  return{minR:minR,minC:minC,bad:bad,bc:bc};
+}
+function lvFit(pts){
+  let cp=pts.map(p=>p.slice()),m=null,geo=null;
+  const bb=()=>{let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;cp.forEach(p=>{x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1]);});return{w:x1-x0,h:y1-y0,cx:(x0+x1)/2,cy:(y0+y1)/2};};
+  for(let it=0;it<60;it++){
+    geo=buildGeo(cp);m=lvMetrics(geo);
+    if(m.minR>=150&&m.minC>=340)return{ok:true,cp:cp,geo:geo,m:m,it:it};
+    const n=cp.length,mark=new Uint8Array(n);
+    const hit=i=>{const k=Math.round(i/N*n);for(let d=-2;d<=2;d++)mark[(k+d+n*4)%n]=1;};
+    m.bad.forEach(hit);m.bc.forEach(hit);
+    const nx=cp.map((p,i)=>{if(!mark[i])return p.slice();const a=cp[(i-1+n)%n],b=cp[(i+1)%n];return[.5*p[0]+.25*(a[0]+b[0]),.5*p[1]+.25*(a[1]+b[1])];});
+    cp=nx;
+    const s=bb();
+    if(it%2===1&&Math.max(s.w,s.h)<3300){const f=1.07;cp=cp.map(p=>[s.cx+(p[0]-s.cx)*f,s.cy+(p[1]-s.cy)*f]);}
+  }
+  return{ok:false,cp:cp,geo:geo,m:m};
+}
+
+/* --- the whole photo to centerline pipeline --- */
+function lvTrace(im,o){
+  const sc=Math.min(1,560/Math.max(im.naturalWidth||im.width,im.naturalHeight||im.height));
+  const w=Math.max(16,Math.round((im.naturalWidth||im.width)*sc)),h=Math.max(16,Math.round((im.naturalHeight||im.height)*sc));
+  const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(im,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data,lum=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)lum[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
+  const r=Math.max(6,Math.round(Math.max(w,h)/8));
+  let bg=boxBlur(lum,w,h,r);
+  const flat=new Float32Array(lum);
+  for(let i=0;i<w*h;i++){const df=o.inv?lum[i]-bg[i]:bg[i]-lum[i];if(df>o.sens)flat[i]=bg[i];}
+  bg=boxBlur(flat,w,h,r);
+  let ink=new Uint8Array(w*h);
+  for(let i=0;i<w*h;i++){const df=o.inv?lum[i]-bg[i]:bg[i]-lum[i];ink[i]=df>o.sens?1:0;}
+  ink=morph(ink,w,h,1,true);ink=morph(ink,w,h,1,false);
+  if(o.gap>0){ink=morph(ink,w,h,o.gap,true);ink=morph(ink,w,h,o.gap,false);}
+  const cc=components(ink,w,h);if(cc.n===0)return{err:'No ink found. Draw darker, or lower the sensitivity slider.',w:w,h:h,c:c};
+  let bi=1;for(let k=2;k<=cc.n;k++)if(cc.sizes[k]>cc.sizes[bi])bi=k;
+  let keep=new Uint8Array(w*h);for(let i=0;i<w*h;i++)if(cc.lab[i]===bi)keep[i]=1;
+  if(o.mode==='edges'){
+    let si=0;for(let k=1;k<=cc.n;k++)if(k!==bi&&cc.sizes[k]>(si?cc.sizes[si]:0))si=k;
+    if(si&&cc.sizes[si]>=cc.sizes[bi]*.25){
+      const A=fillEnclosed(keep,w,h),B2=new Uint8Array(w*h);for(let i=0;i<w*h;i++)if(cc.lab[i]===si)B2[i]=1;
+      const B=fillEnclosed(B2,w,h);let area=0;
+      const road=new Uint8Array(w*h);for(let i=0;i<w*h;i++){const A1=A[i]&&!B[i];if(A1){road[i]=1;area++;}}
+      const sizeA=A.reduce((s,v)=>s+v,0),sizeB=B.reduce((s,v)=>s+v,0);
+      if(sizeB>sizeA)for(let i=0;i<w*h;i++)road[i]=(B[i]&&!A[i])?1:0;
+      keep=road;
+    }
+  }
+  const mask=new Uint8Array(keep);
+  const sk=thin(keep,w,h),list=prune(sk,w,h);
+  if(list.length<20)return{err:'Could not find a closed loop in that drawing. Close the gaps with a pen, or raise Gap closing.',w:w,h:h,c:c,mask:mask};
+  const wk=walkLoop(sk,w,list);
+  if(!wk||wk.path.length<40)return{err:'The traced line is too short to be a track.',w:w,h:h,c:c,mask:mask};
+  if(wk.gap>Math.max(6,w/40)||wk.cover<.55)return{err:'That line is not one closed loop. Close the gaps with a pen, or raise Gap closing.',dbg:[list.length,wk.path.length,wk.gap,wk.cover],w:w,h:h,c:c,mask:mask,trace:wk.path};
+  let p=wk.path;const rs=resampleLoop(p,Math.max(60,Math.min(240,Math.round(wk.path.length/2))));
+  p=smoothLoop(rs.pts,Math.max(2,Math.round(rs.pts.length/60)));
+  const trace=p.map(q=>[q[0],q[1]]);
+  let q=resampleLoop(p,o.pts||44).pts;
+  /* clockwise on screen, start at the straightest spot near the top */
+  let ar=0;for(let i=0;i<q.length;i++){const a=q[i],b=q[(i+1)%q.length];ar+=a[0]*b[1]-b[0]*a[1];}
+  if(ar<0)q=q.slice().reverse();
+  const n=q.length;let bi2=0,bs=1e9;
+  for(let i=0;i<n;i++){const a=q[(i-1+n)%n],b=q[i],cx=q[(i+1)%n];const a1=Math.atan2(b[1]-a[1],b[0]-a[0]),a2=Math.atan2(cx[1]-b[1],cx[0]-b[0]);let df=Math.abs(a2-a1);if(df>Math.PI)df=2*Math.PI-df;const sc2=df+b[1]/h*.35;if(sc2<bs){bs=sc2;bi2=i;}}
+  q=q.slice(bi2).concat(q.slice(0,bi2));
+  if(selfCross(q))return{err:'The loop crosses itself. Racing tracks cannot have a crossover, so draw a loop that does not touch itself.',w:w,h:h,c:c,mask:mask,trace:trace};
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;q.forEach(a=>{x0=Math.min(x0,a[0]);x1=Math.max(x1,a[0]);y0=Math.min(y0,a[1]);y1=Math.max(y1,a[1]);});
+  const f=Math.min(2300/Math.max(1,x1-x0),1900/Math.max(1,y1-y0));
+  const raw=q.map(a=>[Math.round((a[0]-x0)*f),Math.round((a[1]-y0)*f)]);
+  const fit=lvFit(raw);
+  if(!fit.ok)return{err:'That shape is too tight to drive (hairpins or lanes squeezed together). Draw bigger curves with more space between the lanes.',w:w,h:h,c:c,mask:mask,trace:trace};
+  fit.cp=fit.cp.map(a=>[Math.round(a[0]),Math.round(a[1])]);fit.geo=buildGeo(fit.cp);
+  return{ok:true,w:w,h:h,c:c,mask:mask,trace:trace,cp:fit.cp,geo:fit.geo,fixed:fit.it>0,minR:fit.m.minR};
+}
+
+/* --- modal UI --- */
+function lvMsg(t,bad){const e=$('#lvMsg');e.textContent=t||'';e.style.color=bad?'#ff8a80':'';}
+function lvDrawSrc(){
+  const R=LV.res,cv=$('#lvSrc'),g=cv.getContext('2d');
+  if(!R||!R.c){g.clearRect(0,0,cv.width,cv.height);return;}
+  cv.width=R.w;cv.height=R.h;g.drawImage(R.c,0,0);
+  if(R.mask){const id=g.getImageData(0,0,R.w,R.h),dd=id.data;for(let i=0;i<R.w*R.h;i++){if(R.mask[i]){dd[i*4]=dd[i*4]*.4+255*.6;dd[i*4+1]*=.4;dd[i*4+2]=dd[i*4+2]*.4+90*.6;}}g.putImageData(id,0,0);}
+  if(R.trace){g.lineWidth=Math.max(2,R.w/180);g.strokeStyle='#ffd23f';g.beginPath();R.trace.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.stroke();
+    g.fillStyle='#fff';g.beginPath();g.arc(R.trace[0][0],R.trace[0][1],Math.max(4,R.w/90),0,TAU);g.fill();}
+}
+function lvDrawOut(){
+  const R=LV.res,cv=$('#lvOut'),g=cv.getContext('2d');g.clearRect(0,0,cv.width,cv.height);
+  if(!R||!R.ok){g.fillStyle='#0d1538';g.fillRect(0,0,cv.width,cv.height);g.fillStyle='#8fa0d8';g.font='700 16px sans-serif';g.textAlign='center';g.fillText('Track preview appears here',cv.width/2,cv.height/2);return;}
+  drawGeoPreview(g,R.geo,THEMES[$('#lvTheme').value],cv.width,cv.height);
+}
+function lvRun(){
+  if(!LV.img)return;
+  lvMsg('Tracing...');$('#lvUse').disabled=true;
+  setTimeout(()=>{
+    let R;try{R=lvTrace(LV.img,{sens:+$('#lvThr').value,gap:+$('#lvGap').value,inv:$('#lvInv').checked,mode:$('#lvMode').value});}catch(e){R={err:'Something went wrong reading that image ('+e.message+').'};}
+    LV.res=R;lvDrawSrc();lvDrawOut();
+    if(R.ok){lvMsg('Loop found. '+(R.fixed?'Tight corners were eased so karts can drive it. ':'')+'The white dot is the start line.');$('#lvUse').disabled=false;}
+    else lvMsg(R.err,true);
+  },30);
+}
+function lvLoad(file){
+  if(!file||!/^image\//.test(file.type))return lvMsg('That is not an image.',true);
+  const url=URL.createObjectURL(file),im=new Image();
+  im.onload=()=>{URL.revokeObjectURL(url);LV.img=im;lvRun();};
+  im.onerror=()=>{URL.revokeObjectURL(url);lvMsg('Could not read that image.',true);};
+  im.src=url;
+}
+function openLevel(){
+  LV.img=null;LV.res=null;$('#lvUse').disabled=true;$('#lvFile').value='';
+  const cur=TRACKS.length>BASE_N?TRACKS[BASE_N]:null;
+  $('#lvName').value=cur?cur.name:'My Drawing Circuit';
+  $('#lvDel').hidden=!cur;lvMsg('Photograph a drawing of a track, or drop an image here.');
+  lvDrawSrc();lvDrawOut();$('#lvl').hidden=false;
+}
+function closeLevel(){$('#lvl').hidden=true;}
+(function(){
+  const th=$('#lvTheme');
+  TRACKS.slice(0,BASE_N).forEach(d=>{if(![...th.options].some(o=>o.value===d.theme)){const o=document.createElement('option');o.value=d.theme;o.textContent=d.env;th.appendChild(o);}});
+  th.value='meadow';
+  $('#lvFile').addEventListener('change',e=>lvLoad(e.target.files[0]));
+  ['lvThr','lvGap'].forEach(id=>$('#'+id).addEventListener('change',lvRun));
+  $('#lvInv').addEventListener('change',lvRun);$('#lvMode').addEventListener('change',lvRun);
+  th.addEventListener('change',lvDrawOut);
+  $('#lvCancel').addEventListener('click',closeLevel);
+  $('#lvDel').addEventListener('click',()=>{clearCustomLevel();save();renderTracks();closeLevel();toast('Custom level removed.');});
+  $('#lvUse').addEventListener('click',()=>{
+    const R=LV.res;if(!R||!R.ok)return;
+    const def=mkLevelDef($('#lvName').value.trim()||'My Drawing Circuit',th.value,R.cp);
+    setCustomLevel(def);
+    try{localStorage.setItem(LVKEY,JSON.stringify({name:def.name,theme:def.theme,cp:def.cp}));}catch(e){}
+    opts.track=BASE_N;save();renderTracks();closeLevel();toast('Level saved. It is selected, press Start race.');
+  });
+  const m=$('#lvl');
+  m.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')closeLevel();});
+  m.addEventListener('keyup',e=>e.stopPropagation());
+  m.addEventListener('dragover',e=>e.preventDefault());
+  m.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer&&e.dataTransfer.files[0];if(f)lvLoad(f);});
+  window.addEventListener('paste',e=>{if(m.hidden)return;const it=[...(e.clipboardData?e.clipboardData.items:[])].find(i=>/^image\//.test(i.type));if(it)lvLoad(it.getAsFile());});
+})();
+window.__lvl={lvTrace,lvFit,lvMetrics,setCustomLevel,openLevel,LV,get BASE_N(){return BASE_N;}};
+
 const KEY='bgp.v1';
 function save(){try{localStorage.setItem(KEY,JSON.stringify({slots:slots.map(s=>({name:s.name,tune:s.tune,custom:s.custom,device:/^(kb|cpu|off|touch)/.test(s.device)?s.device:'off'})),opts}));}catch(e){}}
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(!d)return;
@@ -693,9 +970,10 @@ function openDraw(i){dp.slot=i;const c=$('#dpCv');c.getContext('2d').clearRect(0
 })();
 
 /* ---------- Track picker ---------- */
-function drawTrackPreview(g,i){
-  const geo=GEO[i],T=THEMES[TRACKS[i].theme];g.fillStyle=T.g[0];g.fillRect(0,0,180,120);
-  const sc=Math.min(158/(geo.x1-geo.x0),98/(geo.y1-geo.y0)),ox=90-(geo.x0+geo.x1)/2*sc,oy=60-(geo.y0+geo.y1)/2*sc;g.lineJoin='round';
+function drawTrackPreview(g,i){drawGeoPreview(g,GEO[i],THEMES[TRACKS[i].theme],180,120);}
+function drawGeoPreview(g,geo,T,cw,ch){
+  g.fillStyle=T.g[0];g.fillRect(0,0,cw,ch);
+  const sc=Math.min((cw-22)/(geo.x1-geo.x0),(ch-22)/(geo.y1-geo.y0)),ox=cw/2-(geo.x0+geo.x1)/2*sc,oy=ch/2-(geo.y0+geo.y1)/2*sc;g.lineJoin='round';
   const path=()=>{g.beginPath();for(let k=0;k<N;k+=6){const px=ox+geo.x[k]*sc,py=oy+geo.y[k]*sc;k?g.lineTo(px,py):g.moveTo(px,py);}g.closePath();};
   g.strokeStyle=T.shoulder;g.lineWidth=2*(HW+60)*sc;path();g.stroke();g.strokeStyle=T.kerb[0];g.lineWidth=2*(HW+16)*sc;path();g.stroke();g.strokeStyle=T.road;g.lineWidth=2*HW*sc;path();g.stroke();
   g.fillStyle='#fff';g.fillRect(ox+geo.x[0]*sc-4,oy+geo.y[0]*sc-4,8,8);
@@ -704,8 +982,12 @@ function renderTracks(){
   const box=$('#trackList');box.textContent='';
   TRACKS.forEach((d,i)=>{const b=document.createElement('button');b.type='button';b.className='tcard'+(opts.track===i?' on':'');b.setAttribute('aria-pressed',opts.track===i?'true':'false');
     const cvs=document.createElement('canvas');cvs.width=180;cvs.height=120;drawTrackPreview(cvs.getContext('2d'),i);
-    const n=document.createElement('b');n.textContent=d.name;const e=document.createElement('small');e.textContent=d.env+' · ★ '+foundIn(d.id)+'/3';
+    const n=document.createElement('b');n.textContent=d.name;const e=document.createElement('small');e.textContent=d.custom?d.env:d.env+' · ★ '+foundIn(d.id)+'/3';
     b.append(cvs,n,e);b.addEventListener('click',()=>{opts.track=i;save();renderTracks();});box.appendChild(b);});
+  const ad=document.createElement('button');ad.type='button';ad.className='tcard add';
+  ad.innerHTML='<span class="plus" aria-hidden="true">+</span><b></b><small>Photograph a drawing of a loop and race on it</small>';
+  ad.querySelector('b').textContent=TRACKS.length>BASE_N?'Redraw my level':'Level from a drawing';
+  ad.addEventListener('click',openLevel);box.appendChild(ad);
 }
 
 /* ---------- Key pads: one touch surface, thumbs can slide between keys ---------- */
@@ -1391,7 +1673,7 @@ load();
 $('#laps').value=String(opts.laps);$('#skill').value=String(opts.skill);$('#fill').checked=opts.fill;
 if(![...$('#skill').options].some(o=>o.value===String(opts.skill)))$('#skill').value='0.93';
 $('#mode').value=opts.mode;$('#mode').onchange=e=>{opts.mode=e.target.value;save();};$('#laps').onchange=e=>{opts.laps=+e.target.value;save();};$('#skill').onchange=e=>{opts.skill=+e.target.value;save();};$('#fill').onchange=e=>{opts.fill=e.target.checked;save();};
-$('#startBtn').onclick=()=>{if(opts.mode==='single')cup=null;else{const jp=opts.mode==='jp7',n=jp?7:opts.mode==='cup4'?4:TRACKS.length,list=[];for(let k=0;k<n;k++)list.push(jp?8+k:(opts.track+k)%TRACKS.length);cup={list:list,i:0,pts:{}};opts.track=list[0];}startRace();};$('#resumeBtn').onclick=()=>setPause(false);$('#restartBtn').onclick=startRace;$('#quitBtn').onclick=toGarage;
+$('#startBtn').onclick=()=>{if(opts.mode==='single')cup=null;else{const jp=opts.mode==='jp7',gp=opts.mode==='gp8',n=jp?7:opts.mode==='cup4'?4:BASE_N,st=gp&&opts.track>=BASE_N?0:opts.track,list=[];for(let k=0;k<n;k++)list.push(jp?8+k:gp?(st+k)%BASE_N:(opts.track+k)%TRACKS.length);cup={list:list,i:0,pts:{}};opts.track=list[0];}startRace();};$('#resumeBtn').onclick=()=>setPause(false);$('#restartBtn').onclick=startRace;$('#quitBtn').onclick=toGarage;
 $('#againBtn').onclick=startRace;$('#nextBtn').onclick=()=>{if(cup){cup.i++;opts.track=cup.list[cup.i];renderTracks();startRace();}else{opts.track=(curTrack+1)%TRACKS.length;save();renderTracks();startRace();}};$('#garageBtn').onclick=toGarage;
 $('#fsBtn').onclick=()=>{try{const r=document.documentElement.requestFullscreen?document.documentElement.requestFullscreen():null;if(r&&r.catch)r.catch(()=>toast('Fullscreen was blocked here. Press F11 instead.'));}catch(e){toast('Press F11 for fullscreen.');}};
 renderAll();renderTracks();updatePadCount();updateSecCount();initPhones();requestAnimationFrame(frame);
