@@ -1284,11 +1284,12 @@ function render(){
 /* ---------- Flow ---------- */
 const CUPPTS=[10,7,5,3];let cup=null;let paused=false,last=0,prevStart=false,padPrev={},frameN=0,lastPadN=-1;
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function botSprite(racers,n,col){const pool=DEF_CANV.filter(Boolean);if(!pool.length)return makeDefaultKart(col);const free=pool.filter(c=>!racers.some(r=>r.sprite===c)),l=free.length?free:pool;return l[n%l.length];}
 function startRace(){
   ensureAudio();useTrack(opts.track);LAPS=opts.laps;SKILL=opts.skill;const racers=[];
   slots.forEach((s,i)=>{if(isHuman(s)||s.device==='cpu')racers.push({name:s.name||('P'+(i+1)),color:s.color,sprite:s.sprite,tune:s.tune,human:isHuman(s),dev:s.device,slot:i,key:'s'+i});});
   let bi=0;const tn=['balanced','speedster','drifter','heavy'];
-  if(opts.fill)while(racers.length<4){const b=BOTS[bi%4];racers.push({name:b[0],color:b[1],sprite:makeDefaultKart(b[1]),tune:tn[(bi+1)%4],human:false,slot:9,key:'b'+b[0]});bi++;}
+  if(opts.fill)while(racers.length<4){const b=BOTS[bi%4];racers.push({name:b[0],color:b[1],sprite:botSprite(racers,bi,b[1]),tune:tn[(bi+1)%4],human:false,slot:9,key:'b'+b[0]});bi++;}
   shuffle(racers);karts=racers.map(makeKart);karts.forEach((k,i)=>{k.key=racers[i].key;});karts.forEach((k,i)=>{placeOnGrid(k,i);k.speedMul=k.human?1:SKILL;});
   players=karts.filter(k=>k.human).sort((a,b)=>racers[karts.indexOf(a)].slot-racers[karts.indexOf(b)].slot);
   boxes=[];BOXES.forEach(i=>[-70,0,70].forEach(o=>boxes.push({x:TR.x[i]+TR.nx[i]*o,y:TR.y[i]+TR.ny[i]*o,cd:0})));
