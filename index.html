@@ -271,7 +271,7 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
     <div class="sheet" role="dialog" aria-label="Make a level from a drawing">
       <h2>Level from a drawing</h2>
       <p style="margin:0 0 8px;color:var(--muted)">Draw a closed loop on paper with a dark marker. A single line is the middle of the road. Photograph it from above, in good light, with the whole loop in frame. It must not cross itself.</p>
-      <div class="ctl"><label class="btn gold" for="lvCam">Take photo</label><input type="file" id="lvCam" accept="image/*" capture="environment" hidden><label class="btn gold" for="lvFile">Choose from album</label><input type="file" id="lvFile" accept="image/*" hidden>
+      <div class="ctl"><label class="btn gold" for="lvCam">Take photo</label><input type="file" id="lvCam" accept="image/*" capture="environment" hidden><label class="btn gold" for="lvFile">Choose from album</label><input type="file" id="lvFile" accept="image/*" hidden><button class="btn gold" id="lvDraw" type="button">Draw it here</button>
         <span class="pill">You can also drop an image here or paste one</span></div>
       <div class="wbgrid" style="margin-top:10px">
         <div><div class="cv-box"><canvas id="lvSrc" width="320" height="240"></canvas></div><small class="pill" style="display:inline-block;margin-top:6px">What the game saw. Pink is ink, yellow is the road line.</small></div>
@@ -308,6 +308,18 @@ h2.sec{font:400 28px var(--display);margin:18px 0 8px;color:var(--gold)}
     </div>
     <div class="rot">Drag left or right to steer. Pull down to brake. Sideways gives more room.</div>
   </section>
+  <div class="modal" id="lvdraw" hidden>
+    <div class="sheet" role="dialog" aria-label="Draw a level">
+      <h2>Draw your track</h2>
+      <p style="margin:0 0 8px;color:var(--muted)">Draw one closed loop. The line is the middle of the road. Keep the corners wide and do not cross the line. If one stroke ends near where it started, the game closes the loop for you.</p>
+      <div class="cv-box" style="min-height:0;padding:0;touch-action:none"><canvas id="ldCv" width="640" height="440" style="touch-action:none;cursor:crosshair;width:100%;height:auto;background:#fff;border-radius:10px;display:block"></canvas></div>
+      <div class="ctl">
+        <label class="f" style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0">Brush <input type="range" id="ldSize" min="5" max="22" value="10"></label>
+        <button class="btn" id="ldEr" type="button">Eraser</button><button class="btn" id="ldUndo" type="button">Undo</button><button class="btn" id="ldClear" type="button">Clear</button>
+      </div>
+      <div class="row-btns"><button class="btn gold" id="ldUse" type="button">Make track from this</button><button class="btn" id="ldCancel" type="button">Cancel</button><span class="msg" id="ldMsg"></span></div>
+    </div>
+  </div>
   <div id="toast" hidden></div>
 </div>
 <script>
@@ -994,6 +1006,33 @@ function closeLevel(){$('#lvl').hidden=true;}
   m.addEventListener('dragover',e=>e.preventDefault());
   m.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer&&e.dataTransfer.files[0];if(f)lvLoad(f);});
   window.addEventListener('paste',e=>{if(m.hidden)return;const it=[...(e.clipboardData?e.clipboardData.items:[])].find(i=>/^image\//.test(i.type));if(it)lvLoad(it.getAsFile());});
+})();
+(function(){
+  const m=$('#lvdraw'),c=$('#ldCv'),g=c.getContext('2d');
+  const st={down:false,last:null,undo:[],list:[],erase:false,erased:false,cur:null};
+  const blank=()=>{g.globalCompositeOperation='source-over';g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);};
+  g.lineCap='round';g.lineJoin='round';blank();
+  const pos=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height];};
+  const seg=(a,b)=>{g.strokeStyle=st.erase?'#fff':'#111';g.lineWidth=+$('#ldSize').value;g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke();};
+  c.addEventListener('pointerdown',e=>{e.preventDefault();try{c.setPointerCapture(e.pointerId);}catch(x){}
+    st.undo.push({img:g.getImageData(0,0,c.width,c.height),n:st.list.length,er:st.erased});if(st.undo.length>15)st.undo.shift();
+    st.down=true;st.last=pos(e);seg(st.last,[st.last[0]+.01,st.last[1]]);
+    if(st.erase)st.erased=true;else{st.cur=[st.last];st.list.push(st.cur);}});
+  c.addEventListener('pointermove',e=>{if(!st.down)return;const p=pos(e);seg(st.last,p);st.last=p;if(!st.erase&&st.cur)st.cur.push(p);});
+  const up=()=>{st.down=false;st.cur=null;};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
+  $('#ldEr').onclick=()=>{st.erase=!st.erase;$('#ldEr').style.borderColor=st.erase?'var(--gold)':'';};
+  $('#ldUndo').onclick=()=>{const u=st.undo.pop();if(u){g.putImageData(u.img,0,0);st.list.length=u.n;st.erased=u.er;}};
+  const reset=()=>{blank();st.list=[];st.undo=[];st.erased=false;$('#ldMsg').textContent='';};
+  $('#ldClear').onclick=reset;
+  $('#lvDraw').onclick=()=>{reset();m.hidden=false;};
+  $('#ldCancel').onclick=()=>{m.hidden=true;};
+  $('#ldUse').onclick=()=>{
+    if(!st.list.length){$('#ldMsg').textContent='Draw a loop first.';return;}
+    if(st.list.length===1&&!st.erased){const p=st.list[0],a=p[0],b=p[p.length-1];if(p.length>8&&Math.hypot(a[0]-b[0],a[1]-b[1])<90){seg(b,a);}}
+    const cp=document.createElement('canvas');cp.width=c.width;cp.height=c.height;cp.getContext('2d').drawImage(c,0,0);
+    m.hidden=true;LV.img=cp;lvRun();
+  };
+  m.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')m.hidden=true;});m.addEventListener('keyup',e=>e.stopPropagation());
 })();
 window.__lvl={lvTrace,lvFit,lvMetrics,setCustomLevel,openLevel,LV,get BASE_N(){return BASE_N;}};
 
