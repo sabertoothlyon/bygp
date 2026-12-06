@@ -1829,7 +1829,12 @@ function drawKart(k,v){
   if(k.invuln>0&&!(k.star>0)&&Math.floor(T*14)%2)ctx.globalAlpha=.5;
   ctx.drawImage(k.sprite,-k.sw/2,-k.sh/2,k.sw,k.sh);ctx.restore();
   ctx.save();ctx.translate(k.x,k.y);ctx.rotate(Math.PI/2+v.cam);ctx.font='400 20px '+getComputedStyle(document.body).getPropertyValue('--display');ctx.textAlign='center';ctx.lineWidth=5;ctx.strokeStyle='#000b';ctx.fillStyle=k.color;
-  ctx.strokeText(k.name,0,-k.sh*.62-8);ctx.fillText(k.name,0,-k.sh*.62-8);
+  {const nm=k.name,ty=-k.sh*.62-8;
+    if(k.face){const m=ctx.measureText(nm).width,L=-(m+42)/2,fx=L+17,fy=ty-7,tx=L+42+m/2;
+      ctx.strokeText(nm,tx,ty);ctx.fillText(nm,tx,ty);
+      ctx.save();ctx.beginPath();ctx.arc(fx,fy,17,0,TAU);ctx.clip();ctx.fillStyle='#10162f';ctx.fillRect(fx-17,fy-17,34,34);ctx.drawImage(k.face,fx-17,fy-17,34,34);ctx.restore();
+      ctx.strokeStyle=k.color;ctx.lineWidth=3;ctx.beginPath();ctx.arc(fx,fy,17,0,TAU);ctx.stroke();ctx.fillStyle=k.color;
+    }else{ctx.strokeText(nm,0,ty);ctx.fillText(nm,0,ty);}}
   if(BATTLE)for(let q=0;q<k.bal;q++){const bx2=(q-(k.bal-1)/2)*24,by2=-k.sh*.62-38;ctx.fillStyle=k.color;ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(bx2,by2,10,13,0,0,TAU);ctx.fill();ctx.stroke();ctx.beginPath();ctx.moveTo(bx2,by2+13);ctx.lineTo(bx2,by2+24);ctx.stroke();}
   ctx.restore();
 }
